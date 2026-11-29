@@ -33,6 +33,13 @@ pip install -r requirements.txt && APP_PASSWORD=matkhau python3 app.py      # ht
 docker build -t pdf2epub . && docker run -p 8000:8000 -e APP_PASSWORD=matkhau -v pdf2epub-data:/data pdf2epub
 ```
 
+### Cài lên VPS bằng một lệnh (làm được từ điện thoại)
+SSH vào VPS (app Termius trên iOS/Android, hoặc nút *Console* trên trang quản lý VPS) rồi dán:
+```bash
+curl -fsSL https://raw.githubusercontent.com/doquanganh/Pdf2epub/main/install.sh | sudo bash
+```
+Script tự cài Docker, build app, bật HTTPS miễn phí qua địa chỉ `https://<ip>.sslip.io` (hoặc tên miền riêng: `… | sudo DOMAIN=sach.tenmien.com bash`), tạo mật khẩu ngẫu nhiên và in ra địa chỉ + mật khẩu. Chạy lại đúng lệnh đó để cập nhật; sách, lịch sử và mật khẩu được giữ.
+
 ### Đưa lên mạng
 - **Render**: Dashboard → *New* → *Blueprint* → chọn repo này (dùng `render.yaml`), nhập `APP_PASSWORD` (và `ANTHROPIC_API_KEY` nếu muốn). Cần gói *Starter* để có ổ đĩa lưu dữ liệu.
 - **Fly.io**: làm theo các lệnh ghi ở đầu `fly.toml` (`fly launch --copy-config --no-deploy`, tạo volume, đặt secrets, `fly deploy`).
