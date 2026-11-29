@@ -5,8 +5,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
-ENV JOBS_DIR=/data/jobs PORT=8000
-VOLUME /data
+ENV DATA_DIR=/data PORT=8000 PYTHONUNBUFFERED=1
 EXPOSE 8000
-# one process: job state is kept in memory; threads serve requests while jobs run
-CMD ["gunicorn", "-w", "1", "--threads", "16", "--timeout", "600", "-b", "0.0.0.0:8000", "app:app"]
+# one process: job state and running proofreads live in it; threads serve requests meanwhile
+CMD gunicorn -w 1 --threads 16 --timeout 600 -b 0.0.0.0:${PORT} app:app

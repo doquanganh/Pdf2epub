@@ -4,137 +4,291 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PDF → EPUB</title>
-<style>
-  :root { --ink:#1f2328; --muted:#656d76; --line:#d0d7de; --bg:#f6f8fa; --acc:#0b5394; --ok:#1a7f37; --err:#cf222e; }
-  * { box-sizing: border-box; }
-  body { margin:0; font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
-  main { max-width:640px; margin:0 auto; padding:32px 20px 64px; }
-  h1 { font-size:1.6rem; margin:0 0 4px; }
-  .sub { color:var(--muted); margin:0 0 24px; }
-  form, .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:20px; }
-  label { display:block; font-weight:600; margin:16px 0 6px; }
-  input[type=text], input[type=password], input[type=number] { width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:8px; font:inherit; }
-  input:focus-visible, .drop:focus-within, button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
-  .drop { border:2px dashed var(--line); border-radius:10px; padding:22px; text-align:center; cursor:pointer; color:var(--muted); font-weight:400; margin-top:0; }
-  .drop.has { border-color:var(--acc); color:var(--ink); }
-  .drop input { position:absolute; opacity:0; width:1px; height:1px; }
-  .models { display:flex; gap:10px; flex-wrap:wrap; }
-  .models label { font-weight:400; margin:0; display:flex; gap:8px; align-items:center; border:1px solid var(--line); border-radius:8px; padding:8px 12px; cursor:pointer; }
-  .hint { color:var(--muted); font-size:.875rem; margin-top:6px; }
-  .row { display:flex; gap:12px; flex-wrap:wrap; } .row > div { flex:1 1 220px; }
-  button, .btn { display:block; margin-top:20px; width:100%; padding:12px; border:0; border-radius:8px; background:var(--acc); color:#fff; font:600 1rem system-ui, sans-serif; cursor:pointer; text-align:center; text-decoration:none; }
-  button:disabled { opacity:.5; cursor:default; }
-  .card { margin-top:20px; display:none; }
-  .steps { display:flex; justify-content:space-between; font-size:.875rem; color:var(--muted); margin-bottom:10px; }
-  .steps .on { color:var(--acc); font-weight:600; } .steps .ok { color:var(--ok); }
-  .bar { height:10px; background:var(--bg); border-radius:5px; overflow:hidden; }
-  .bar > div { height:100%; width:0; background:var(--acc); transition:width .4s; }
-  pre { background:var(--bg); border-radius:8px; padding:10px; font-size:.8rem; max-height:220px; overflow:auto; white-space:pre-wrap; }
-  pre:empty { display:none; }
-  .err { color:var(--err); font-weight:600; }
-</style>
+<link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-<main>
-  <h1>PDF → EPUB</h1>
-  <p class="sub">Chuyển sách PDF tiếng Việt sang EPUB, soát lỗi chính tả bằng nhiều trợ lý Claude chạy song song. Giữ nguyên tác, không đổi số và ngày tháng.</p>
+<header class="top"><div class="in">
+  <a class="brand" href="#/">PDF → EPUB</a><span class="sp"></span>
+  <form method="post" action="/logout" id="logout" hidden><button class="btn small">Đăng xuất</button></form>
+</div></header>
+<main id="app"></main>
 
-  <form id="f">
-    <label class="drop" id="drop">
-      <input type="file" name="pdf" accept="application/pdf,.pdf" required>
-      <span id="dropText">Bấm để chọn file PDF (tối đa 300 MB)</span>
-    </label>
-
-    <div class="row">
-      <div><label for="title">Tên sách</label><input type="text" id="title" name="title" placeholder="Bàn về Trung Quốc"></div>
-      <div><label for="author">Tác giả</label><input type="text" id="author" name="author" placeholder="Henry Kissinger"></div>
-    </div>
-
-    <label>Model soát lỗi</label>
-    <div class="models">
-      <label><input type="checkbox" name="models" value="haiku"> Haiku <span class="hint">nhanh, rẻ</span></label>
-      <label><input type="checkbox" name="models" value="sonnet" checked> Sonnet <span class="hint">cân bằng</span></label>
-      <label><input type="checkbox" name="models" value="opus"> Opus <span class="hint">kỹ nhất</span></label>
-    </div>
-    <div class="hint">Chọn nhiều model thì các phần sách được chia lần lượt cho từng model. Bỏ chọn hết để chỉ sửa tự động (không cần API key).</div>
-
-    <div class="row">
-      <div><label for="workers">Số trợ lý song song</label><input type="number" id="workers" name="workers" value="8" min="1" max="16"></div>
-      <div><label for="key">Anthropic API key</label><input type="password" id="key" name="api_key" placeholder="sk-ant-… (trống nếu máy chủ đã có)" autocomplete="off"></div>
-    </div>
-    <div class="hint">API key chỉ dùng cho lượt chuyển này, không lưu lại.</div>
-
-    <button id="go">Chuyển sang EPUB</button>
-  </form>
-
-  <div class="card" id="card" aria-live="polite">
-    <div class="steps"><span data-s="prepare">1. Tách chữ</span><span data-s="proofread">2. Soát lỗi</span><span data-s="build">3. Tạo EPUB</span><span data-s="done">Xong</span></div>
-    <div class="bar" role="progressbar" aria-label="Tiến độ"><div id="bar"></div></div>
-    <p id="status"></p>
-    <pre id="log"></pre>
-    <a class="btn" id="dl" style="display:none">Tải EPUB</a>
-  </div>
-</main>
 <script>
-const $ = id => document.getElementById(id);
-const f = $('f'), order = ['prepare', 'proofread', 'build', 'done'];
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const app = $('#app');
+const STAGES = {
+  prepare: ['Đang tách chữ', 'run'], ready: ['Sẵn sàng soát', 'warn'], proofread: ['Đang soát lỗi', 'run'],
+  paused: ['Tạm dừng', 'warn'], review: ['Chờ duyệt', 'warn'], build: ['Đang tạo EPUB', 'run'],
+  done: ['Hoàn tất', 'ok'], error: ['Lỗi', 'err'],
+};
+const BUSY = ['prepare', 'proofread', 'build'];
+const MODEL_INFO = { haiku: ['Haiku 5.5', 'nhanh, rẻ nhất'], sonnet: ['Sonnet 5.5', 'cân bằng'], opus: ['Opus 5.5', 'kỹ nhất'] };
+const MODEL_ID = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-5', opus: 'claude-opus-5-5' };
+const usd = x => '$' + (x > 0 && x < 0.01 ? x.toFixed(4) : x.toFixed(2));
+const num = x => x.toLocaleString('vi-VN');
+const when = t => new Date(t * 1000).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' });
+let timer = null, view = null;
 
-f.pdf.addEventListener('change', () => {
-  const file = f.pdf.files[0];
-  $('dropText').textContent = file ? `${file.name} (${(file.size / 1048576).toFixed(1)} MB)` : 'Bấm để chọn file PDF';
-  $('drop').classList.toggle('has', !!file);
-  if (file && !f.title.value) f.title.value = file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ');
-});
-
-f.addEventListener('submit', async e => {
-  e.preventDefault();
-  $('go').disabled = true; $('go').textContent = 'Đang tải lên…';
-  $('dl').style.display = 'none'; $('log').textContent = '';
-  try {
-    const r = await fetch('/api/jobs', { method: 'POST', body: new FormData(f) });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error || `Lỗi máy chủ (${r.status})`);
-    f.api_key.value = '';
-    $('card').style.display = 'block';
-    $('go').textContent = 'Đang xử lý…';
-    poll(j.id);
-  } catch (err) {
-    showError(err.message);
-  }
-});
-
-function showError(msg) {
-  $('card').style.display = 'block';
-  $('status').innerHTML = '';
-  const s = document.createElement('span'); s.className = 'err'; s.textContent = msg;
-  $('status').appendChild(s);
-  resetButton();
+async function api(path, opts = {}) {
+  const r = await fetch('/api' + path, opts);
+  if (r.status === 401) { location.href = '/login'; throw new Error('Cần đăng nhập'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `Lỗi máy chủ (${r.status})`);
+  return j;
 }
-function resetButton() { $('go').disabled = false; $('go').textContent = 'Chuyển sang EPUB'; }
+const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+const toast = msg => alert(msg);
 
-async function poll(id) {
-  let j;
-  try { j = await (await fetch(`/api/jobs/${id}`)).json(); }
-  catch { return setTimeout(() => poll(id), 4000); }  // transient network error: keep polling
-  const idx = order.indexOf(j.stage);
-  document.querySelectorAll('.steps span').forEach(s => {
-    const k = order.indexOf(s.dataset.s);
-    s.className = j.stage === 'done' || k < idx ? 'ok' : k === idx ? 'on' : '';
+// ------------------------------------------------------------ router
+function route() {
+  clearTimeout(timer);
+  const m = location.hash.match(/^#\/job\/([0-9a-f]{32})(\/review)?/);
+  if (m && m[2]) return showReview(m[1]);
+  if (m) return showJob(m[1]);
+  showHome();
+}
+addEventListener('hashchange', route);
+api('/me').then(me => { $('#logout').hidden = !me.auth; }).catch(() => {});
+route();
+
+// ------------------------------------------------------------ home
+function showHome() {
+  view = 'home';
+  app.innerHTML = `
+  <div class="card">
+    <h2>Chuyển sách mới</h2>
+    <form id="up">
+      <label class="drop" id="drop"><input type="file" name="pdf" accept="application/pdf,.pdf" required>
+        <span id="dropText">Bấm để chọn file PDF (tối đa 300 MB)</span></label>
+      <div class="row">
+        <div><label for="title">Tên sách</label><input type="text" id="title" name="title" placeholder="Bàn về Trung Quốc"></div>
+        <div><label for="author">Tác giả</label><input type="text" id="author" name="author" placeholder="Henry Kissinger"></div>
+      </div>
+      <button class="btn primary wide" id="go">Tải lên và tách chữ</button>
+      <p class="muted small">Bước sau bạn xem chi phí ước tính và chọn model trước khi soát lỗi.</p>
+    </form>
+  </div>
+  <div class="card"><h2>Lịch sử</h2><ul class="jobs" id="jobs"><li class="muted">Đang tải…</li></ul></div>`;
+  const f = $('#up');
+  f.pdf.addEventListener('change', () => {
+    const file = f.pdf.files[0];
+    $('#dropText').textContent = file ? `${file.name} (${(file.size / 1048576).toFixed(1)} MB)` : 'Bấm để chọn file PDF';
+    $('#drop').classList.toggle('has', !!file);
+    if (file && !f.title.value) f.title.value = file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ');
   });
-  let pct = { queued: 2, prepare: 8, proofread: 10, build: 92, done: 100 }[j.stage] ?? 0;
-  if (j.stage === 'proofread' && j.total) pct = 10 + 80 * j.done / j.total;
-  $('bar').style.width = pct + '%';
-  $('log').textContent = (j.log || []).join('\n');
-  const st = $('status');
-  if (j.stage === 'queued' || j.stage === 'prepare') st.textContent = 'Đang tách chữ và chia phần…';
-  else if (j.stage === 'proofread') st.textContent = `Đã soát ${j.done}/${j.total} phần · ${j.workers} trợ lý · ${j.models.join(', ')}`;
-  else if (j.stage === 'build') st.textContent = 'Đang ghép các chỗ sửa và tạo EPUB…';
-  if (j.stage === 'done') {
-    st.textContent = `Xong: ${j.total} phần.` + (j.skipped ? ` Bỏ qua ${j.skipped} chỗ sửa không chắc chắn để giữ nguyên tác.` : '');
-    $('dl').href = `/api/jobs/${id}/epub`; $('dl').style.display = 'block';
-    resetButton();
-  } else if (j.stage === 'error') showError('Lỗi: ' + j.error);
-  else setTimeout(() => poll(id), 2000);
+  f.addEventListener('submit', async e => {
+    e.preventDefault();
+    $('#go').disabled = true; $('#go').textContent = 'Đang tải lên…';
+    try { const j = await api('/jobs', { method: 'POST', body: new FormData(f) }); location.hash = `#/job/${j.id}`; }
+    catch (err) { toast(err.message); $('#go').disabled = false; $('#go').textContent = 'Tải lên và tách chữ'; }
+  });
+  loadJobs();
+}
+
+async function loadJobs() {
+  if (view !== 'home') return;
+  const jobs = await api('/jobs').catch(() => null);
+  const ul = $('#jobs'); if (!ul || !jobs) return;
+  ul.innerHTML = jobs.length ? jobs.map(j => {
+    const [label, cls] = STAGES[j.stage] || [j.stage, ''];
+    return `<li><div class="t"><a href="#/job/${j.id}">${esc(j.title || j.name)}</a>
+      <div class="muted small">${esc(j.author)}${j.author ? ' · ' : ''}${when(j.created)} · ${j.total} phần${j.usage.usd ? ' · ' + usd(j.usage.usd) : ''}</div></div>
+      <span class="badge ${cls}">${label}</span>
+      ${j.has_epub ? `<a class="btn" href="/api/jobs/${j.id}/epub" title="Tải EPUB" aria-label="Tải EPUB">⬇</a>` : ''}</li>`;
+  }).join('') : '<li class="muted">Chưa có sách nào.</li>';
+  if (jobs.some(j => BUSY.includes(j.stage))) timer = setTimeout(loadJobs, 4000);
+}
+
+// ------------------------------------------------------------ job
+function steps(stage) {
+  const names = ['Tách chữ', 'Chọn model', 'Soát lỗi', 'Duyệt', 'EPUB'];
+  const pos = { prepare: 0, ready: 1, paused: 2, proofread: 2, review: 3, build: 4, done: 5 }[stage];
+  return `<div class="steps">${names.map((l, i) => `<span class="${i < pos ? 'ok' : i === pos ? 'on' : ''}">${i + 1}. ${l}</span>`).join('')}</div>`;
+}
+
+async function showJob(id) {
+  view = 'job:' + id;
+  let j;
+  try { j = await api(`/jobs/${id}`); } catch (e) { app.innerHTML = `<div class="card err">${esc(e.message)}</div>`; return; }
+  if (view !== 'job:' + id) return;
+  const keep = { workers: $('#workers')?.value, key: $('#key')?.value };  // don't wipe what the user typed on refresh
+  const [label, cls] = STAGES[j.stage] || [j.stage, ''];
+  const pct = j.total ? Math.round(100 * j.done / j.total) : 0;
+  let body = '';
+
+  if (j.stage === 'prepare') body = `<p><span class="spin"></span> Đang tách chữ, sửa lỗi tự động và chia phần…</p>`;
+  if (j.stage === 'build') body = `<p><span class="spin"></span> Đang ghép các chỗ sửa và tạo EPUB…</p>`;
+  if (j.stage === 'error') body = `<p class="err">${esc(j.error)}</p>`;
+
+  if (j.stage === 'ready' || j.stage === 'paused') {
+    const resume = j.stage === 'paused';
+    const chosen = j.models.length ? j.models : [MODEL_ID.sonnet];
+    body = `
+      ${resume ? `<p>Đã soát <b>${j.done}/${j.total}</b> phần${j.usage.usd ? `, đã tốn ${usd(j.usage.usd)}` : ''}. Chạy tiếp để soát các phần còn lại.</p>`
+               : `<p>Sách được chia thành <b>${j.total}</b> phần, khoảng <b>${num(j.estimate_tokens.tokens_in)}</b> token đầu vào. Chọn model để soát lỗi:</p>`}
+      <div class="models">${Object.entries(MODEL_INFO).map(([k, [name, note]]) => `
+        <label class="model"><input type="checkbox" name="m" value="${k}" ${chosen.includes(MODEL_ID[k]) ? 'checked' : ''}>
+          <span><b>${name}</b><span class="muted small">${note} · cả cuốn ≈ ${usd(j.estimates[k])}</span></span></label>`).join('')}</div>
+      <p class="muted small">Chọn nhiều model thì các phần được chia lần lượt cho từng model. Ước tính với lựa chọn này: <b id="est"></b> (số thật hiện trong lúc chạy).</p>
+      <div class="row">
+        <div><label for="workers">Số trợ lý song song</label><input type="number" id="workers" min="1" max="16" value="${keep.workers || j.workers || 8}"></div>
+        <div><label for="key">Anthropic API key</label><input type="password" id="key" autocomplete="off"
+          placeholder="${j.server_key ? 'Máy chủ đã có key, có thể bỏ trống' : 'sk-ant-…'}"></div>
+      </div>
+      <p class="muted small">API key chỉ dùng cho lượt chạy này, không lưu lại.</p>
+      <div class="actions">
+        <button class="btn primary" id="start">${resume ? 'Chạy tiếp' : 'Bắt đầu soát lỗi'}</button>
+        ${resume && j.done ? `<a class="btn" href="#/job/${id}/review">Duyệt ${j.done} phần đã soát</a>` : ''}
+        <button class="btn" id="skip">${j.done ? 'Tạo EPUB với phần đã soát' : 'Không soát AI, tạo EPUB luôn'}</button>
+      </div>`;
+  }
+
+  if (j.stage === 'proofread') body = `
+    <div class="bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><div style="width:${pct}%"></div></div>
+    <div class="stats">
+      <div class="stat"><span class="muted small">Đã soát</span><b>${j.done}/${j.total} phần</b></div>
+      <div class="stat"><span class="muted small">Token vào / ra</span><b>${num(j.usage.tokens_in)} / ${num(j.usage.tokens_out)}</b></div>
+      <div class="stat"><span class="muted small">Chi phí đến giờ</span><b>${usd(j.usage.usd)}</b></div>
+      <div class="stat"><span class="muted small">Trợ lý · model</span><b>${j.workers} · ${j.models.map(m => m.split('-')[1]).join(', ')}</b></div>
+    </div>
+    <div class="actions"><button class="btn danger" id="cancel" ${j.running ? '' : 'disabled'}>Dừng</button></div>`;
+
+  if (j.stage === 'review') body = `
+    <p>Đã soát xong ${j.total} phần, chi phí ${usd(j.usage.usd)}. Duyệt các chỗ sửa trước khi tạo EPUB.</p>
+    <div class="actions"><a class="btn primary" href="#/job/${id}/review">Duyệt chỗ sửa</a>
+      <button class="btn" id="buildall">Nhận hết, tạo EPUB luôn</button></div>`;
+
+  if (j.stage === 'done') body = `
+    <p>EPUB đã sẵn sàng.${j.usage.usd ? ` Chi phí soát lỗi: ${usd(j.usage.usd)} (${num(j.usage.tokens_in)} token vào, ${num(j.usage.tokens_out)} token ra).` : ''}</p>
+    <div class="actions">
+      <a class="btn primary" href="/api/jobs/${id}/epub">Tải EPUB</a>
+      <a class="btn" href="/read/${id}" target="_blank" rel="noopener">Đọc thử</a>
+      ${j.done ? `<a class="btn" href="#/job/${id}/review">Duyệt lại chỗ sửa</a>` : ''}
+    </div>
+    <p class="muted small">Chép lên máy đọc sách: xóa bản cũ trùng tên trước, để máy không giữ tên sách cũ.</p>`;
+
+  app.innerHTML = `
+    <p><a href="#/">← Lịch sử</a></p>
+    <div class="card">
+      <div class="row" style="align-items:center"><div><h1>${esc(j.title || j.name)}</h1><div class="muted">${esc(j.author)}</div></div>
+        <div style="flex:0 0 auto"><span class="badge ${cls}">${label}</span></div></div>
+      ${j.stage !== 'error' ? steps(j.stage) : ''}
+      ${body}
+      <pre class="log">${esc((j.log || []).join('\n'))}</pre>
+      ${!BUSY.includes(j.stage) ? `<div class="actions"><button class="btn danger" id="del">Xóa sách này</button></div>` : ''}
+    </div>`;
+  const logEl = $('pre.log'); if (logEl) logEl.scrollTop = logEl.scrollHeight;
+  if ($('#key') && keep.key) $('#key').value = keep.key;
+
+  const updEst = () => {
+    const ms = [...app.querySelectorAll('input[name=m]:checked')].map(x => x.value);
+    if ($('#est')) $('#est').textContent = ms.length ? usd(ms.reduce((s, k) => s + j.estimates[k], 0) / ms.length) : '—';
+  };
+  app.querySelectorAll('input[name=m]').forEach(x => x.addEventListener('change', updEst)); updEst();
+
+  $('#start')?.addEventListener('click', async e => {
+    const models = [...app.querySelectorAll('input[name=m]:checked')].map(x => x.value);
+    if (!models.length) return toast('Chọn ít nhất một model');
+    e.target.disabled = true;
+    try { await post(`/jobs/${id}/proofread`, { models, workers: +$('#workers').value, api_key: $('#key').value }); showJob(id); }
+    catch (err) { toast(err.message); e.target.disabled = false; }
+  });
+  $('#skip')?.addEventListener('click', async () => {
+    if (!confirm(j.done ? 'Tạo EPUB với mọi chỗ sửa đã có, không duyệt?' : 'Tạo EPUB chỉ với các sửa tự động, không soát bằng AI?')) return;
+    try { await post(`/jobs/${id}/build`, { rejected: [] }); showJob(id); } catch (err) { toast(err.message); }
+  });
+  $('#buildall')?.addEventListener('click', async () => {
+    try { await post(`/jobs/${id}/build`, { rejected: [] }); showJob(id); } catch (err) { toast(err.message); }
+  });
+  $('#cancel')?.addEventListener('click', async e => {
+    e.target.disabled = true; e.target.textContent = 'Đang dừng…';
+    try { await post(`/jobs/${id}/cancel`); } catch (err) { toast(err.message); }
+  });
+  $('#del')?.addEventListener('click', async () => {
+    if (!confirm('Xóa sách này cùng mọi file liên quan? Không khôi phục được.')) return;
+    try { await api(`/jobs/${id}`, { method: 'DELETE' }); location.hash = '#/'; } catch (err) { toast(err.message); }
+  });
+
+  if (BUSY.includes(j.stage)) timer = setTimeout(() => showJob(id), 2000);
+}
+
+// ------------------------------------------------------------ review
+function diff(a, b) {
+  let p = 0; while (p < a.length && p < b.length && a[p] === b[p]) p++;
+  let s = 0; while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+  while (p > 0 && /\S/.test(a[p - 1])) p--;            // widen to whole words so the change reads naturally
+  while (s > 0 && /\S/.test(a[a.length - s])) s--;
+  const da = a.slice(p, a.length - s), db = b.slice(p, b.length - s);
+  return esc(a.slice(0, p)) + (da ? `<del>${esc(da)}</del>` : '') + (db ? `<ins>${esc(db)}</ins>` : '') + esc(a.slice(a.length - s));
+}
+
+async function showReview(id) {
+  view = 'review:' + id;
+  app.innerHTML = '<p><span class="spin"></span> Đang tải các chỗ sửa…</p>';
+  let j, fixes;
+  try { [j, fixes] = await Promise.all([api(`/jobs/${id}`), api(`/jobs/${id}/fixes`)]); }
+  catch (e) { app.innerHTML = `<div class="card err">${esc(e.message)}</div>`; return; }
+  const state = Object.fromEntries(fixes.map(f => [f.id, f.accepted]));
+  let filter = 'all', q = '', shown = 300;
+
+  app.innerHTML = `
+    <p><a href="#/job/${id}">← ${esc(j.title)}</a></p>
+    <div class="card">
+      <h1>Duyệt chỗ sửa</h1>
+      <p class="muted">Bấm vào một dòng để nhận hoặc bỏ. Chỗ bị bỏ giữ nguyên chữ gốc. Chỗ đổi số, ngày tháng hoặc khớp nhiều nơi đã tự bỏ để giữ nguyên tác.</p>
+      <div class="toolbar">
+        <input type="search" id="q" placeholder="Tìm trong chỗ sửa…" aria-label="Tìm">
+        <div class="seg" id="seg">
+          <button data-f="all" class="on">Tất cả</button><button data-f="on">Đang nhận</button>
+          <button data-f="off">Bị bỏ</button><button data-f="auto">Tự bỏ</button></div>
+        <button class="btn" id="allon">Nhận hết mục đang lọc</button><button class="btn" id="alloff">Bỏ hết mục đang lọc</button>
+      </div>
+      <div id="list"></div>
+      <div class="sticky-foot"><span id="count"></span><span class="sp"></span><button class="btn primary" id="build">Tạo EPUB</button></div>
+    </div>`;
+
+  const visible = () => fixes.filter(f => {
+    if (filter === 'on' && !state[f.id]) return false;
+    if (filter === 'off' && (state[f.id] || f.auto_skip)) return false;
+    if (filter === 'auto' && !f.auto_skip) return false;
+    return !q || (f.old + ' ' + f.new + ' ' + f.heading).toLowerCase().includes(q);
+  });
+  function render() {
+    const v = visible(); let lastHead = null;
+    $('#list').innerHTML = v.slice(0, shown).map(f => {
+      const head = f.heading !== lastHead ? `<div class="chunkhead">${esc(f.heading || 'Phần đầu sách')}</div>` : '';
+      lastHead = f.heading;
+      return head + `<div class="fix ${state[f.id] ? '' : 'off'}" data-id="${f.id}">
+        <input type="checkbox" ${state[f.id] ? 'checked' : ''} ${f.auto_skip ? 'disabled' : ''} aria-label="Nhận chỗ sửa này">
+        <div class="ctx"><span class="muted">…${esc(f.before.slice(-60))}</span>${diff(f.old, f.new)}<span class="muted">${esc(f.after.slice(0, 60))}…</span>
+          ${f.auto_skip ? `<div class="meta">Tự bỏ: ${esc(f.auto_skip)}</div>` : ''}</div></div>`;
+    }).join('') + (v.length > shown ? `<button class="btn wide" id="more">Xem thêm ${v.length - shown} chỗ</button>` : '')
+      + (v.length ? '' : '<p class="muted">Không có chỗ sửa nào.</p>');
+    const on = fixes.filter(f => state[f.id]).length;
+    $('#count').textContent = `Nhận ${on}/${fixes.length} chỗ sửa`;
+    $('#build').textContent = `Tạo EPUB với ${on} chỗ sửa`;
+    $('#more')?.addEventListener('click', () => { shown += 300; render(); });
+  }
+  $('#list').addEventListener('click', e => {
+    const row = e.target.closest('.fix'); if (!row) return;
+    const f = fixes.find(x => x.id === row.dataset.id); if (f.auto_skip) return;
+    state[f.id] = !state[f.id]; render();
+  });
+  $('#seg').addEventListener('click', e => {
+    if (!e.target.dataset.f) return; filter = e.target.dataset.f; shown = 300;
+    $('#seg').querySelectorAll('button').forEach(b => b.classList.toggle('on', b === e.target)); render();
+  });
+  $('#q').addEventListener('input', e => { q = e.target.value.toLowerCase().trim(); shown = 300; render(); });
+  $('#allon').addEventListener('click', () => { visible().forEach(f => { if (!f.auto_skip) state[f.id] = true; }); render(); });
+  $('#alloff').addEventListener('click', () => { visible().forEach(f => { state[f.id] = false; }); render(); });
+  $('#build').addEventListener('click', async e => {
+    e.target.disabled = true;
+    const rejected = fixes.filter(f => !state[f.id] && !f.auto_skip).map(f => f.id);
+    try { await post(`/jobs/${id}/build`, { rejected }); location.hash = `#/job/${id}`; }
+    catch (err) { toast(err.message); e.target.disabled = false; }
+  });
+  render();
 }
 </script>
 </body>

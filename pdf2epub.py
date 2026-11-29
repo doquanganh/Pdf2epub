@@ -294,28 +294,68 @@ def parse_fixes(reply):
     return fixes
 
 
-def proofread_one(client, model, path, out_path, prompt, retries=4):
+# USD per million tokens (input, output), Claude API list prices
+PRICES = {"claude-opus-5-5": (4.0, 20.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-haiku-5-5": (0.10, 0.50)}
+
+
+def cost(model, tokens_in, tokens_out):
+    p_in, p_out = PRICES.get(model, (0.0, 0.0))
+    return (tokens_in * p_in + tokens_out * p_out) / 1e6
+
+
+def estimate(work, models):
+    """Rough pre-run estimate: Vietnamese text runs ~2.5 chars/token; fixes output ~15% of input."""
+    # ponytail: heuristic ratios; exact numbers come from the API usage after the run
+    prompt_chars = len(open(os.path.join(HERE, "proofread_prompt.md"), encoding="utf-8").read())
+    total_in = total_out = usd = 0
+    for i, p in enumerate(sorted(glob.glob(f"{work}/chunks/*.md"))):
+        t_in = int((len(open(p, encoding="utf-8").read()) + prompt_chars) / 2.5)
+        t_out = int(t_in * 0.15)
+        total_in, total_out = total_in + t_in, total_out + t_out
+        usd += cost(models[i % len(models)], t_in, t_out) if models else 0
+    return {"tokens_in": total_in, "tokens_out": total_out, "usd": round(usd, 2)}
+
+
+def usage(work):
+    """Actual tokens and cost so far, from WORK/usage/NNN.json written after each chunk."""
+    t_in = t_out = usd = 0
+    for p in glob.glob(f"{work}/usage/*.json"):
+        u = json.load(open(p, encoding="utf-8"))
+        t_in, t_out, usd = t_in + u["in"], t_out + u["out"], usd + cost(u["model"], u["in"], u["out"])
+    return {"tokens_in": t_in, "tokens_out": t_out, "usd": round(usd, 4)}
+
+
+def proofread_one(client, model, path, out_path, prompt, cancel=None, retries=4):
+    if cancel is not None and cancel.is_set():
+        return None
     text = open(path, encoding="utf-8").read()
     msg = prompt.replace("{{CHUNK}}", text)
     for attempt in range(retries):
         try:
             with client.messages.stream(model=model, max_tokens=32000, messages=[{"role": "user", "content": msg}]) as s:
-                reply = s.get_final_text()
+                final = s.get_final_message()
             break
         except Exception as e:  # rate limit / overload: back off and retry
-            if attempt == retries - 1:
+            if attempt == retries - 1 or (cancel is not None and cancel.is_set()):
                 raise
             print(f"  thử lại {os.path.basename(path)} sau lỗi {e.__class__.__name__}", file=sys.stderr)
             time.sleep(20 * (attempt + 1))
+    reply = "".join(b.text for b in final.content if getattr(b, "type", "") == "text")
     fixes = [f for f in parse_fixes(reply) if text.count(f["old"]) == 1]
-    with open(out_path, "w", encoding="utf-8") as fh:
+    stem = os.path.basename(path)[:-3]
+    work = os.path.dirname(os.path.dirname(os.path.abspath(path)))
+    os.makedirs(f"{work}/usage", exist_ok=True)
+    json.dump({"model": model, "in": final.usage.input_tokens, "out": final.usage.output_tokens},
+              open(f"{work}/usage/{stem}.json", "w", encoding="utf-8"))
+    with open(out_path + ".tmp", "w", encoding="utf-8") as fh:  # write-then-rename: a half file never counts as done
         fh.writelines(json.dumps(f, ensure_ascii=False) + "\n" for f in fixes)
+    os.replace(out_path + ".tmp", out_path)
     return len(fixes)
 
 
-def proofread(work, models, workers, api_key=None, log=print):
-    """Proofread every unfinished chunk in parallel; returns the number of failed chunks.
-    `log` receives one progress line per event (the web app uses it for live progress)."""
+def proofread(work, models, workers, api_key=None, log=print, cancel=None):
+    """Proofread every unfinished chunk in parallel (resumable); returns the number of failed chunks.
+    `log` gets one progress line per event; setting the `cancel` threading.Event stops starting new chunks."""
     try:
         import anthropic
     except ImportError:
@@ -323,45 +363,64 @@ def proofread(work, models, workers, api_key=None, log=print):
     prompt = open(os.path.join(HERE, "proofread_prompt.md"), encoding="utf-8").read()
     client = anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
     chunks = sorted(glob.glob(f"{work}/chunks/*.md"))
-    todo = [(p, f"{work}/corr/{os.path.basename(p)[:-3]}.jsonl") for p in chunks]
-    todo = [(p, o) for p, o in todo if not os.path.exists(o)]  # resumable: finished chunks are skipped
+    todo = [(i, p, f"{work}/corr/{os.path.basename(p)[:-3]}.jsonl") for i, p in enumerate(chunks)]
+    todo = [t for t in todo if not os.path.exists(t[2])]  # finished chunks are skipped
     log(f"Soát {len(todo)}/{len(chunks)} phần, {workers} trợ lý song song, model: {', '.join(models)}")
     failed = 0
     with cf.ThreadPoolExecutor(workers) as ex:
-        futs = {}
-        for i, (p, o) in enumerate(todo):
-            model = models[i % len(models)]
-            futs[ex.submit(proofread_one, client, model, p, o, prompt)] = (p, model)
+        # model chosen by chunk index, so a resumed run gives each chunk the same model
+        futs = {ex.submit(proofread_one, client, models[i % len(models)], p, o, prompt, cancel): (p, models[i % len(models)])
+                for i, p, o in todo}
         for f in cf.as_completed(futs):
             p, model = futs[f]
             try:
-                log(f"  {os.path.basename(p)} [{model}]: {f.result()} sửa")
+                n = f.result()
+                if n is not None:
+                    log(f"  {os.path.basename(p)} [{model}]: {n} sửa")
             except Exception as e:
                 failed += 1
                 log(f"  {os.path.basename(p)} [{model}] LỖI: {e}")
-    if failed:
-        log(f"{failed} phần lỗi — chạy lại bước soát để thử tiếp các phần đó")
+    if cancel is not None and cancel.is_set():
+        log("Đã dừng. Các phần đã soát được giữ lại; bấm chạy tiếp để soát nốt.")
+    elif failed:
+        log(f"{failed} phần lỗi — chạy tiếp để thử lại các phần đó")
     return failed
 
 # ---------------------------------------------------------------- 6-7. apply + build
-def apply_fixes(work):
-    parts, skipped, applied = [], [], 0
+def load_fixes(work):
+    """All proposed fixes in book order: [{id: "NNN:i", chunk, old, new, auto_skip: reason or None}]."""
+    out = []
     for path in sorted(glob.glob(f"{work}/chunks/*.md")):
+        stem = os.path.basename(path)[:-3]
         text = open(path, encoding="utf-8").read()
-        cp = f"{work}/corr/{os.path.basename(path)[:-3]}.jsonl"
-        for line in (open(cp, encoding="utf-8") if os.path.exists(cp) else []):
+        cp = f"{work}/corr/{stem}.jsonl"
+        lines = open(cp, encoding="utf-8").read().splitlines() if os.path.exists(cp) else []
+        for i, line in enumerate(lines):
             if not line.strip():
                 continue
             f = json.loads(line)
             n = text.count(f["old"])
-            why = "digits" if re.findall(r"\d", f["old"]) != re.findall(r"\d", f["new"]) else (None if n == 1 else f"count={n}")
-            if why:
-                skipped.append(f"{os.path.basename(path)}\t{why}\t{f['old']!r} -> {f['new']!r}")
-                continue
-            text = text.replace(f["old"], f["new"])
-            applied += 1
-        parts.append(text)
-    md = "".join(parts)
+            why = ("đổi số/ngày" if re.findall(r"\d", f["old"]) != re.findall(r"\d", f["new"])
+                   else None if n == 1 else f"khớp {n} chỗ")
+            out.append({"id": f"{stem}:{i}", "chunk": stem, "old": f["old"], "new": f["new"], "auto_skip": why})
+    return out
+
+
+def apply_fixes(work, rejected=()):
+    """Apply fixes except auto-skipped ones and those whose id is in `rejected`; writes book_final.md."""
+    rejected = set(rejected)
+    texts = {os.path.basename(p)[:-3]: open(p, encoding="utf-8").read() for p in sorted(glob.glob(f"{work}/chunks/*.md"))}
+    skipped, applied = [], 0
+    for f in load_fixes(work):
+        why = f["auto_skip"] or ("người duyệt bỏ" if f["id"] in rejected else None)
+        if not why and texts[f["chunk"]].count(f["old"]) != 1:  # an earlier fix in the chunk may have changed the text
+            why = "không còn khớp"
+        if why:
+            skipped.append(f"{f['chunk']}\t{why}\t{f['old']!r} -> {f['new']!r}")
+            continue
+        texts[f["chunk"]] = texts[f["chunk"]].replace(f["old"], f["new"])
+        applied += 1
+    md = "".join(texts.values())
     open(f"{work}/book_final.md", "w", encoding="utf-8").write(md)
     open(f"{work}/skipped.log", "w", encoding="utf-8").write("\n".join(skipped) + "\n")
     print(f"Áp dụng {applied} sửa, bỏ qua {len(skipped)} (xem {work}/skipped.log)")
@@ -385,9 +444,9 @@ def find_font():
     return None, {}
 
 
-def build(work, out, title=None, author=None, cover=None):
+def build(work, out, title=None, author=None, cover=None, rejected=()):
     need("pandoc")
-    apply_fixes(work)
+    apply_fixes(work, rejected)
     meta = json.load(open(f"{work}/meta.json", encoding="utf-8"))
     yaml = f"---\ntitle: {json.dumps(title or meta['title'], ensure_ascii=False)}\nlang: vi\n"
     yaml += (f"author: {json.dumps(author, ensure_ascii=False)}\n" if author else "") + "---\n"

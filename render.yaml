@@ -1,0 +1,20 @@
+# Render Blueprint: New > Blueprint > chọn repo này. Persistent disk cần gói Starter trở lên.
+services:
+  - type: web
+    name: pdf2epub
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/me
+    disk:
+      name: data
+      mountPath: /data
+      sizeGB: 5
+    envVars:
+      - key: APP_PASSWORD        # mật khẩu đăng nhập trang — nhập khi tạo
+        sync: false
+      - key: ANTHROPIC_API_KEY   # tùy chọn; bỏ trống thì nhập key trên trang mỗi lần chạy
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: COOKIE_SECURE
+        value: "1"

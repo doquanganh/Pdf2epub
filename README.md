@@ -10,15 +10,35 @@ python3 pdf2epub.py selftest
 ```
 
 ## Web app
-Tải PDF lên, chọn model (Haiku / Sonnet / Opus, chọn được nhiều), số trợ lý song song, xem tiến độ rồi tải EPUB.
+1. **Tải lên** PDF, tên sách, tác giả → máy chủ tách chữ, sửa lỗi tự động, chia phần.
+2. **Chọn model** (Haiku / Sonnet / Opus, chọn được nhiều), số trợ lý song song, xem **chi phí ước tính** cho từng model.
+3. **Soát lỗi**: thanh tiến độ, token và chi phí thật cập nhật liên tục; **Dừng** bất cứ lúc nào, **Chạy tiếp** sau (phần đã soát được giữ).
+4. **Duyệt chỗ sửa**: từng chỗ hiện chữ cũ (gạch đỏ) → chữ mới (xanh) kèm ngữ cảnh, nhóm theo chương; tìm kiếm, lọc, nhận/bỏ từng chỗ hoặc hàng loạt. Chỗ đổi số/ngày bị tự bỏ.
+5. **EPUB**: tải về, **đọc thử ngay trên web** (mục lục, chỉnh cỡ chữ, nhớ vị trí), duyệt lại và xuất lại bao nhiêu lần cũng được.
+
+Có **đăng nhập bằng mật khẩu** và **lịch sử** các sách đã chuyển (SQLite, không mất khi khởi động lại; việc đang soát dở chuyển sang "Tạm dừng" để chạy tiếp).
+
+| Biến môi trường | Ý nghĩa |
+|---|---|
+| `APP_PASSWORD` | Mật khẩu trang. Bỏ trống = không cần đăng nhập (chỉ dùng trên máy cá nhân). |
+| `ANTHROPIC_API_KEY` | Tùy chọn. Không đặt thì nhập key trên trang mỗi lần chạy (không lưu). |
+| `SECRET_KEY` | Khóa ký phiên đăng nhập (mặc định tự tạo trong `DATA_DIR`). |
+| `DATA_DIR` | Nơi lưu sách và lịch sử (mặc định `./data`, trong Docker là `/data`). |
+| `COOKIE_SECURE=1` | Bật khi chạy qua HTTPS. |
+
+### Chạy trên máy
 ```bash
-docker build -t pdf2epub .
-docker run -p 8000:8000 -e ANTHROPIC_API_KEY=sk-ant-... -v pdf2epub-data:/data pdf2epub
-# hoặc không dùng Docker:
-pip install -r requirements.txt && python3 app.py
+pip install -r requirements.txt && APP_PASSWORD=matkhau python3 app.py      # http://localhost:8000
+# hoặc Docker
+docker build -t pdf2epub . && docker run -p 8000:8000 -e APP_PASSWORD=matkhau -v pdf2epub-data:/data pdf2epub
 ```
-Mở http://localhost:8000. API key có thể đặt sẵn trên máy chủ (biến `ANTHROPIC_API_KEY`) hoặc nhập trên trang; key nhập trên trang chỉ dùng cho lượt đó, không lưu.
-Trạng thái công việc giữ trong bộ nhớ của một tiến trình (chạy `gunicorn -w 1`); khởi động lại máy chủ thì mất danh sách việc đang chạy.
+
+### Đưa lên mạng
+- **Render**: Dashboard → *New* → *Blueprint* → chọn repo này (dùng `render.yaml`), nhập `APP_PASSWORD` (và `ANTHROPIC_API_KEY` nếu muốn). Cần gói *Starter* để có ổ đĩa lưu dữ liệu.
+- **Fly.io**: làm theo các lệnh ghi ở đầu `fly.toml` (`fly launch --copy-config --no-deploy`, tạo volume, đặt secrets, `fly deploy`).
+- **Railway**: *New Project* → *Deploy from GitHub repo* (tự nhận Dockerfile) → thêm *Volume* gắn vào `/data` → đặt biến `APP_PASSWORD`, `COOKIE_SECURE=1`.
+
+Máy chủ chạy **một tiến trình** (`gunicorn -w 1 --threads 16`) vì việc đang soát là luồng trong tiến trình đó; đừng tăng số worker. Tắt chế độ tự ngủ (auto-stop) để việc đang soát không bị ngắt.
 
 ## Dùng trong Claude Code
 Mở thư mục này bằng Claude Code rồi gõ:

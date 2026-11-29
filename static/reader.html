@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Đọc thử</title>
+<link rel="stylesheet" href="/static/app.css">
+<style>
+  body { height:100vh; display:flex; flex-direction:column; overflow:hidden; }
+  .bar2 { display:flex; gap:8px; align-items:center; padding:8px 12px; background:#fff; border-bottom:1px solid var(--line); }
+  .bar2 .t { flex:1; font-weight:600; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .wrap { flex:1; display:flex; min-height:0; position:relative; }
+  nav { width:300px; overflow:auto; background:#fff; border-right:1px solid var(--line); padding:8px 0; }
+  nav a { display:block; padding:7px 16px; color:var(--ink); text-decoration:none; font-size:.9rem; }
+  nav a:hover { background:var(--bg); } nav a.on { background:var(--acc-soft); color:var(--acc); font-weight:600; }
+  iframe { flex:1; border:0; background:#fff; }
+  @media (max-width:760px) { nav { position:absolute; z-index:5; top:0; bottom:0; left:0; box-shadow:0 0 20px #0003; display:none; } nav.open { display:block; } }
+</style>
+</head>
+<body>
+<div class="bar2">
+  <button class="btn" id="tocbtn" aria-label="Mục lục">☰</button>
+  <span class="t" id="title">Đang tải…</span>
+  <button class="btn" id="smaller" aria-label="Chữ nhỏ hơn">A−</button>
+  <button class="btn" id="bigger" aria-label="Chữ lớn hơn">A+</button>
+  <button class="btn" id="prev" aria-label="Chương trước">‹</button>
+  <button class="btn" id="next" aria-label="Chương sau">›</button>
+</div>
+<div class="wrap"><nav id="toc"></nav><iframe id="page" title="Nội dung sách"></iframe></div>
+<script>
+const id = location.pathname.split('/').pop();
+const $ = s => document.querySelector(s);
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+                set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+let items = [], cur = 0, size = +(store.get('reader-size') || 110);
+
+function apply() {
+  const d = $('#page').contentDocument; if (!d || !d.body) return;
+  d.documentElement.style.fontSize = size + '%';
+  Object.assign(d.body.style, { maxWidth: '42em', margin: '2em auto', padding: '0 1.2em' });
+}
+function go(i) {
+  if (!items.length) return;
+  cur = Math.max(0, Math.min(items.length - 1, i));
+  $('#page').src = `/api/jobs/${id}/book/${items[cur].href}`;
+  document.querySelectorAll('#toc a').forEach((a, k) => a.classList.toggle('on', k === cur));
+  store.set('reader-pos-' + id, cur);
+  $('#toc').classList.remove('open');
+}
+$('#page').addEventListener('load', apply);
+$('#prev').onclick = () => go(cur - 1);
+$('#next').onclick = () => go(cur + 1);
+$('#bigger').onclick = () => { size = Math.min(200, size + 10); store.set('reader-size', size); apply(); };
+$('#smaller').onclick = () => { size = Math.max(70, size - 10); store.set('reader-size', size); apply(); };
+$('#tocbtn').onclick = () => $('#toc').classList.toggle('open');
+addEventListener('keydown', e => { if (e.key === 'ArrowRight') go(cur + 1); if (e.key === 'ArrowLeft') go(cur - 1); });
+
+fetch(`/api/jobs/${id}/toc`).then(r => r.ok ? r.json() : Promise.reject(r.status)).then(t => {
+  items = t.items; document.title = t.title + ' · Đọc thử'; $('#title').textContent = t.title;
+  items.forEach((it, i) => {
+    const a = document.createElement('a'); a.href = '#'; a.textContent = it.title;
+    a.onclick = e => { e.preventDefault(); go(i); }; $('#toc').appendChild(a);
+  });
+  go(+(store.get('reader-pos-' + id) || 0));
+}).catch(() => { $('#title').textContent = 'Chưa có EPUB để đọc'; });
+</script>
+</body>
+</html>
