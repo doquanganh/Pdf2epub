@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PDF → EPUB</title>
+<style>
+  :root { --ink:#1f2328; --muted:#656d76; --line:#d0d7de; --bg:#f6f8fa; --acc:#0b5394; --ok:#1a7f37; --err:#cf222e; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
+  main { max-width:640px; margin:0 auto; padding:32px 20px 64px; }
+  h1 { font-size:1.6rem; margin:0 0 4px; }
+  .sub { color:var(--muted); margin:0 0 24px; }
+  form, .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:20px; }
+  label { display:block; font-weight:600; margin:16px 0 6px; }
+  input[type=text], input[type=password], input[type=number] { width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:8px; font:inherit; }
+  input:focus-visible, .drop:focus-within, button:focus-visible { outline:2px solid var(--acc); outline-offset:2px; }
+  .drop { border:2px dashed var(--line); border-radius:10px; padding:22px; text-align:center; cursor:pointer; color:var(--muted); font-weight:400; margin-top:0; }
+  .drop.has { border-color:var(--acc); color:var(--ink); }
+  .drop input { position:absolute; opacity:0; width:1px; height:1px; }
+  .models { display:flex; gap:10px; flex-wrap:wrap; }
+  .models label { font-weight:400; margin:0; display:flex; gap:8px; align-items:center; border:1px solid var(--line); border-radius:8px; padding:8px 12px; cursor:pointer; }
+  .hint { color:var(--muted); font-size:.875rem; margin-top:6px; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; } .row > div { flex:1 1 220px; }
+  button, .btn { display:block; margin-top:20px; width:100%; padding:12px; border:0; border-radius:8px; background:var(--acc); color:#fff; font:600 1rem system-ui, sans-serif; cursor:pointer; text-align:center; text-decoration:none; }
+  button:disabled { opacity:.5; cursor:default; }
+  .card { margin-top:20px; display:none; }
+  .steps { display:flex; justify-content:space-between; font-size:.875rem; color:var(--muted); margin-bottom:10px; }
+  .steps .on { color:var(--acc); font-weight:600; } .steps .ok { color:var(--ok); }
+  .bar { height:10px; background:var(--bg); border-radius:5px; overflow:hidden; }
+  .bar > div { height:100%; width:0; background:var(--acc); transition:width .4s; }
+  pre { background:var(--bg); border-radius:8px; padding:10px; font-size:.8rem; max-height:220px; overflow:auto; white-space:pre-wrap; }
+  pre:empty { display:none; }
+  .err { color:var(--err); font-weight:600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>PDF → EPUB</h1>
+  <p class="sub">Chuyển sách PDF tiếng Việt sang EPUB, soát lỗi chính tả bằng nhiều trợ lý Claude chạy song song. Giữ nguyên tác, không đổi số và ngày tháng.</p>
+
+  <form id="f">
+    <label class="drop" id="drop">
+      <input type="file" name="pdf" accept="application/pdf,.pdf" required>
+      <span id="dropText">Bấm để chọn file PDF (tối đa 300 MB)</span>
+    </label>
+
+    <div class="row">
+      <div><label for="title">Tên sách</label><input type="text" id="title" name="title" placeholder="Bàn về Trung Quốc"></div>
+      <div><label for="author">Tác giả</label><input type="text" id="author" name="author" placeholder="Henry Kissinger"></div>
+    </div>
+
+    <label>Model soát lỗi</label>
+    <div class="models">
+      <label><input type="checkbox" name="models" value="haiku"> Haiku <span class="hint">nhanh, rẻ</span></label>
+      <label><input type="checkbox" name="models" value="sonnet" checked> Sonnet <span class="hint">cân bằng</span></label>
+      <label><input type="checkbox" name="models" value="opus"> Opus <span class="hint">kỹ nhất</span></label>
+    </div>
+    <div class="hint">Chọn nhiều model thì các phần sách được chia lần lượt cho từng model. Bỏ chọn hết để chỉ sửa tự động (không cần API key).</div>
+
+    <div class="row">
+      <div><label for="workers">Số trợ lý song song</label><input type="number" id="workers" name="workers" value="8" min="1" max="16"></div>
+      <div><label for="key">Anthropic API key</label><input type="password" id="key" name="api_key" placeholder="sk-ant-… (trống nếu máy chủ đã có)" autocomplete="off"></div>
+    </div>
+    <div class="hint">API key chỉ dùng cho lượt chuyển này, không lưu lại.</div>
+
+    <button id="go">Chuyển sang EPUB</button>
+  </form>
+
+  <div class="card" id="card" aria-live="polite">
+    <div class="steps"><span data-s="prepare">1. Tách chữ</span><span data-s="proofread">2. Soát lỗi</span><span data-s="build">3. Tạo EPUB</span><span data-s="done">Xong</span></div>
+    <div class="bar" role="progressbar" aria-label="Tiến độ"><div id="bar"></div></div>
+    <p id="status"></p>
+    <pre id="log"></pre>
+    <a class="btn" id="dl" style="display:none">Tải EPUB</a>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const f = $('f'), order = ['prepare', 'proofread', 'build', 'done'];
+
+f.pdf.addEventListener('change', () => {
+  const file = f.pdf.files[0];
+  $('dropText').textContent = file ? `${file.name} (${(file.size / 1048576).toFixed(1)} MB)` : 'Bấm để chọn file PDF';
+  $('drop').classList.toggle('has', !!file);
+  if (file && !f.title.value) f.title.value = file.name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ');
+});
+
+f.addEventListener('submit', async e => {
+  e.preventDefault();
+  $('go').disabled = true; $('go').textContent = 'Đang tải lên…';
+  $('dl').style.display = 'none'; $('log').textContent = '';
+  try {
+    const r = await fetch('/api/jobs', { method: 'POST', body: new FormData(f) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || `Lỗi máy chủ (${r.status})`);
+    f.api_key.value = '';
+    $('card').style.display = 'block';
+    $('go').textContent = 'Đang xử lý…';
+    poll(j.id);
+  } catch (err) {
+    showError(err.message);
+  }
+});
+
+function showError(msg) {
+  $('card').style.display = 'block';
+  $('status').innerHTML = '';
+  const s = document.createElement('span'); s.className = 'err'; s.textContent = msg;
+  $('status').appendChild(s);
+  resetButton();
+}
+function resetButton() { $('go').disabled = false; $('go').textContent = 'Chuyển sang EPUB'; }
+
+async function poll(id) {
+  let j;
+  try { j = await (await fetch(`/api/jobs/${id}`)).json(); }
+  catch { return setTimeout(() => poll(id), 4000); }  // transient network error: keep polling
+  const idx = order.indexOf(j.stage);
+  document.querySelectorAll('.steps span').forEach(s => {
+    const k = order.indexOf(s.dataset.s);
+    s.className = j.stage === 'done' || k < idx ? 'ok' : k === idx ? 'on' : '';
+  });
+  let pct = { queued: 2, prepare: 8, proofread: 10, build: 92, done: 100 }[j.stage] ?? 0;
+  if (j.stage === 'proofread' && j.total) pct = 10 + 80 * j.done / j.total;
+  $('bar').style.width = pct + '%';
+  $('log').textContent = (j.log || []).join('\n');
+  const st = $('status');
+  if (j.stage === 'queued' || j.stage === 'prepare') st.textContent = 'Đang tách chữ và chia phần…';
+  else if (j.stage === 'proofread') st.textContent = `Đã soát ${j.done}/${j.total} phần · ${j.workers} trợ lý · ${j.models.join(', ')}`;
+  else if (j.stage === 'build') st.textContent = 'Đang ghép các chỗ sửa và tạo EPUB…';
+  if (j.stage === 'done') {
+    st.textContent = `Xong: ${j.total} phần.` + (j.skipped ? ` Bỏ qua ${j.skipped} chỗ sửa không chắc chắn để giữ nguyên tác.` : '');
+    $('dl').href = `/api/jobs/${id}/epub`; $('dl').style.display = 'block';
+    resetButton();
+  } else if (j.stage === 'error') showError('Lỗi: ' + j.error);
+  else setTimeout(() => poll(id), 2000);
+}
+</script>
+</body>
+</html>

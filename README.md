@@ -9,6 +9,17 @@ pip install anthropic          # chỉ cần khi soát qua API
 python3 pdf2epub.py selftest
 ```
 
+## Web app
+Tải PDF lên, chọn model (Haiku / Sonnet / Opus, chọn được nhiều), số trợ lý song song, xem tiến độ rồi tải EPUB.
+```bash
+docker build -t pdf2epub .
+docker run -p 8000:8000 -e ANTHROPIC_API_KEY=sk-ant-... -v pdf2epub-data:/data pdf2epub
+# hoặc không dùng Docker:
+pip install -r requirements.txt && python3 app.py
+```
+Mở http://localhost:8000. API key có thể đặt sẵn trên máy chủ (biến `ANTHROPIC_API_KEY`) hoặc nhập trên trang; key nhập trên trang chỉ dùng cho lượt đó, không lưu.
+Trạng thái công việc giữ trong bộ nhớ của một tiến trình (chạy `gunicorn -w 1`); khởi động lại máy chủ thì mất danh sách việc đang chạy.
+
 ## Dùng trong Claude Code
 Mở thư mục này bằng Claude Code rồi gõ:
 ```

@@ -313,17 +313,19 @@ def proofread_one(client, model, path, out_path, prompt, retries=4):
     return len(fixes)
 
 
-def proofread(work, models, workers):
+def proofread(work, models, workers, api_key=None, log=print):
+    """Proofread every unfinished chunk in parallel; returns the number of failed chunks.
+    `log` receives one progress line per event (the web app uses it for live progress)."""
     try:
         import anthropic
     except ImportError:
         sys.exit("Cần: pip install anthropic  và đặt ANTHROPIC_API_KEY")
     prompt = open(os.path.join(HERE, "proofread_prompt.md"), encoding="utf-8").read()
-    client = anthropic.Anthropic()
+    client = anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
     chunks = sorted(glob.glob(f"{work}/chunks/*.md"))
     todo = [(p, f"{work}/corr/{os.path.basename(p)[:-3]}.jsonl") for p in chunks]
     todo = [(p, o) for p, o in todo if not os.path.exists(o)]  # resumable: finished chunks are skipped
-    print(f"Soát {len(todo)}/{len(chunks)} phần, {workers} trợ lý song song, model: {', '.join(models)}")
+    log(f"Soát {len(todo)}/{len(chunks)} phần, {workers} trợ lý song song, model: {', '.join(models)}")
     failed = 0
     with cf.ThreadPoolExecutor(workers) as ex:
         futs = {}
@@ -333,12 +335,13 @@ def proofread(work, models, workers):
         for f in cf.as_completed(futs):
             p, model = futs[f]
             try:
-                print(f"  {os.path.basename(p)} [{model}]: {f.result()} sửa")
+                log(f"  {os.path.basename(p)} [{model}]: {f.result()} sửa")
             except Exception as e:
                 failed += 1
-                print(f"  {os.path.basename(p)} [{model}] LỖI: {e}", file=sys.stderr)
+                log(f"  {os.path.basename(p)} [{model}] LỖI: {e}")
     if failed:
-        print(f"{failed} phần lỗi — chạy lại lệnh proofread để thử tiếp các phần đó", file=sys.stderr)
+        log(f"{failed} phần lỗi — chạy lại bước soát để thử tiếp các phần đó")
+    return failed
 
 # ---------------------------------------------------------------- 6-7. apply + build
 def apply_fixes(work):
